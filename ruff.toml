@@ -1,0 +1,6 @@
+target-version = "py310"
+line-length = 100
+extend-exclude = ["third_party", "runs", ".deps", "tmp", "output", "gazebo/assets"]
+
+[lint]
+extend-select = ["I"]

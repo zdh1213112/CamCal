@@ -1,0 +1,16 @@
+name: camcal
+channels:
+  - conda-forge
+  - nodefaults
+dependencies:
+  - python=3.10
+  - pip
+  # Reuse the same OpenCV build and optional tools as the pip installation.
+  - pip:
+      - -r requirements/all.txt
+variables:
+  # Isolate this environment from ~/.local and system ROS overlays.
+  PYTHONNOUSERSITE: "1"
+  PYTHONPATH: ""
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1360" height="870" viewBox="0 0 1360 870">
+<rect width="1360" height="870" fill="#f5f8fa"/>
+<style>text{font-family:'Noto Sans CJK SC',sans-serif;fill:#153049;font-size:20px} .head{font-size:32px;font-weight:bold}.sm{font-size:17px}.title{font-size:23px;font-weight:bold}.dim{stroke:#597483;stroke-width:1.4;fill:none}.cyan{fill:#007971}</style>
+<text x="50" y="60" class="head">EGO-4B　五面 ChArUco 工装　/　420 mm</text>
+<text x="1300" y="57" text-anchor="end" class="sm">单位 mm　·　角度可调　·　不含背架与底座</text>
+<rect x="40" y="97" width="620" height="658" rx="18" fill="white"/>
+<rect x="683" y="97" width="637" height="658" rx="18" fill="white"/>
+<text x="70" y="143" class="title">正视　从头环看向标定板</text>
+<g stroke="#007971" stroke-width="2" fill="#d6f3ef">
+<rect x="218" y="300" width="260" height="260" fill="#b1e7e1"/>
+<rect x="103" y="300" width="110" height="260"/>
+<rect x="483" y="300" width="110" height="260"/>
+<rect x="218" y="185" width="260" height="110"/>
+<rect x="218" y="565" width="260" height="110"/>
+</g>
+<g text-anchor="middle">
+<text x="348" y="233">03　上</text><text x="348" y="264" class="sm">150 – 199</text>
+<text x="348" y="418" class="title">00　中</text><text x="348" y="454">ID 0 – 49</text>
+<text x="158" y="420">01 左</text><text x="158" y="453" class="sm">50 – 99</text>
+<text x="538" y="420">02 右</text><text x="538" y="453" class="sm">100 – 149</text>
+<text x="348" y="613">04　下</text><text x="348" y="645" class="sm">200 – 249</text>
+<text x="348" y="725">五块均为 420 × 420　·　投影外廓约 795 × 795</text>
+</g>
+<text x="714" y="143" class="title">俯视　上下两翼同样内折</text>
+<path d="M869 257 H1129 M864 257 L754 493 M1134 257 L1244 493" stroke="#007971" stroke-width="9" fill="none"/>
+<path d="M869 245V190 M1129 245V190 M869 203H1129 M864 257 H742 M1134 257H1260 M1182 257 A48 48 0 0 1 1154.3 300.5 M754 493H720V257H734" class="dim"/>
+<text x="999" y="192" text-anchor="middle">420</text><text x="1193" y="304">65°</text>
+<text x="740" y="401" transform="rotate(-90 740 401)">381</text>
+<path d="M999 260V505 M933 505H1065" stroke="#d1782f" stroke-width="2" stroke-dasharray="6 4"/>
+<text x="1014" y="380">400</text>
+<path d="M949 528 Q999 486 1049 528" fill="none" stroke="#153049" stroke-width="11"/>
+<g fill="#d1782f"><circle cx="974" cy="505" r="7"/><circle cx="1024" cy="505" r="7"/><circle cx="949" cy="521" r="7"/><circle cx="1049" cy="521" r="7"/></g>
+<text x="999" y="574" text-anchor="middle">前双目中点对准中心板中心</text>
+<text x="722" y="615">翼板与中心板留缝 10，向头环折起 65°。</text>
+<text x="722" y="655">每翼外缘向前伸约 381，建议背面可调支撑。</text>
+<text x="722" y="695">400 × 400 棋盘居中，四周各留 10 白边。</text>
+<text x="50" y="816" class="cyan">试装重点　　四路共视同一块中心板或形成连续共视链。各板角度与间距仅供机械定位，不输入求解器。</text>
+</svg>

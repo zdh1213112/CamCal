@@ -1,0 +1,2 @@
+Pillow>=9,<13
+reportlab>=3.6,<5
