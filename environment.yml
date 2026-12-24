@@ -3,7 +3,7 @@ channels:
   - conda-forge
   - nodefaults
 dependencies:
-  - python=3.10
+  - python=3.12
   - pip
   # Reuse the same OpenCV build and optional tools as the pip installation.
   - pip:

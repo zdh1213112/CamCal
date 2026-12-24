@@ -121,11 +121,26 @@ class GeneralTests(TestCase):
             board_config(args)
         with self.assertRaises(ValueError):
             replace(SINGLE, marker_length=0.021).validate()
-        panels = [np.pad(charuco(i).draw((650, 650)), 20, constant_values=255) for i in [50, 150]]
+        panels = [
+            np.pad(charuco(i).generateImage((650, 650)), 20, constant_values=255) for i in [50, 150]
+        ]
         image = cv2.cvtColor(np.hstack(panels), cv2.COLOR_GRAY2BGR)
         views = list(BoardDetector(FIVE).detect("a", image))
         self.assertEqual([v.face for v in views], [1, 3])
         self.assertEqual([len(v.points) for v in views], [81, 81])
+
+    def test_single_charuco_even_rows_both_layouts(self):
+        for legacy in (True, False):
+            with self.subTest(legacy=legacy):
+                cfg = replace(SINGLE, squares_vertical=8, legacy_pattern=legacy)
+                paper = cv2.aruco.CharucoBoard(
+                    (14, 8), 0.02, 0.015, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
+                )
+                paper.setLegacyPattern(legacy)
+                gray = np.pad(paper.generateImage((1120, 640)), 24, constant_values=255)
+                (view,) = BoardDetector(cfg).detect("a", gray)
+                self.assertEqual(len(view.points), 13 * 7)
+                np.testing.assert_allclose(view.pixels, view.points[:, :2] * 4000 + 24, atol=1.1)
 
     def test_video_stride_and_sync_guard(self):
         with TemporaryDirectory() as tmp:
@@ -215,10 +230,10 @@ class GeneralTests(TestCase):
     def test_stereo_cli_from_real_detector(self):
         # Project a flat board into two sensors with known 70 mm separation.
         # No detector or calibration functions are mocked.
-        board = cv2.aruco.CharucoBoard_create(
-            14, 9, 0.020, 0.015, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
+        board = cv2.aruco.CharucoBoard(
+            (14, 9), 0.020, 0.015, cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_5X5_100)
         )
-        printout = board.draw((1400, 900))
+        printout = board.generateImage((1400, 900))
         corners = np.array([[0, 0], [1400, 0], [1400, 900], [0, 900]], np.float32)
         outline = np.c_[corners * 0.0002, np.zeros(4)] - [0.14, 0.09, 0]
         K = np.array([[760.0, 0, 480], [0, 760, 360], [0, 0, 1]])
@@ -288,7 +303,7 @@ class GeneralTests(TestCase):
                 win.pattern_combo.setCurrentIndex(win.pattern_combo.findData("five"))
                 self.assertEqual(win.board_config(), FIVE)
                 self.assertFalse(win.square_length_spin.isEnabled())
-                im = np.pad(charuco(150).draw((600, 600)), 20, constant_values=255)
+                im = np.pad(charuco(150).generateImage((600, 600)), 20, constant_values=255)
                 win.on_frame(cv2.cvtColor(im, cv2.COLOR_GRAY2BGR))
                 win.capture_image()
                 self.assertEqual(len(list(win.calibration_images_dir().glob("*.jpg"))), 1)

@@ -12,7 +12,7 @@
 | --- | --- |
 | [OpenCV](https://github.com/opencv/opencv) 与 [opencv_contrib](https://github.com/opencv/opencv_contrib) | ChArUco、ArUco、PnP、亚像素交点与视频解码 |
 | [SciPy](https://github.com/scipy/scipy) | 通用多目优化与空间旋转 |
-| [Qt for Python](https://www.qt.io/qt-for-python) | 可选 PySide6 单目桌面界面 |
+| [Qt for Python](https://www.qt.io/qt-for-python) | PySide6 单目桌面界面、全屏显示和可选 SVG 测试 |
 | [Ceres Solver](https://github.com/ceres-solver/ceres-solver) 和 [pyceres](https://github.com/cvg/pyceres) | 非线性最小二乘求解 |
 | [Gazebo](https://github.com/gazebosim/gz-sim)、[Embree](https://github.com/RenderKit/embree)、[Assimp](https://github.com/assimp/assimp) | 场景、光线求交和网格加载 |
 | [MultiCal](https://github.com/oliver-batchelor/multical) | 参考多板配置及 ChArUco 编码偏移设置 |

@@ -6,6 +6,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.sparse import lil_matrix
 
+from .angular import angular_errors
 from .geometry import pack, project_lens, transform, unpack
 
 
@@ -28,7 +29,20 @@ def check_graph(records, keys, minimum, camera_count):
     return {edge: len(seen) for edge, seen in edges.items()}
 
 
-def adjust(records, frames, F, k, C, B, models, *, backend, mode="fixed", factory_prior=False):
+def adjust(
+    records,
+    frames,
+    F,
+    k,
+    C,
+    B,
+    models,
+    *,
+    backend,
+    mode="fixed",
+    factory_prior=False,
+    reference_lenses=None,
+):
     """Solve labelled observations in metres. Camera zero fixes the reference frame.
 
     fixed/learn refer to relative target geometry. With independent faces, B consists
@@ -134,7 +148,8 @@ def adjust(records, frames, F, k, C, B, models, *, backend, mode="fixed", factor
     else:
         raise ValueError("请选择 ceres 或 scipy 求解器")
     e = np.linalg.norm(reprojection(solution), axis=1)
-    if not np.isfinite(e).all() or any(min(v[:2]) <= 0 for v in decode(solution)[0]):
+    fitted = decode(solution)
+    if not np.isfinite(e).all() or any(min(v[:2]) <= 0 for v in fitted[0]):
         raise ValueError("联合优化给出了无效的焦距或投影，请检查采集数据")
     stats = {
         str(i): {
@@ -144,12 +159,18 @@ def adjust(records, frames, F, k, C, B, models, *, backend, mode="fixed", factor
         }
         for i in range(n)
     }
-    for i in range(n):
-        errors = e[c == i]
+    for i, idx in enumerate(masks):
+        errors = e[idx]
         cutoff = max(1.0, float(4 * np.quantile(errors, 0.75)))
         stats[str(i)].update(
             outlier_cutoff_px=cutoff,
             suspects=int(sum(errors > cutoff)),
             histogram_px=np.histogram(errors, [0, 0.25, 0.5, 1, 2, 4, np.inf])[0].tolist(),
         )
-    return decode(solution), stats
+        if models[i] == "fisheye":
+            stats[str(i)]["angular_errors"] = angular_errors(fitted[0][i], q[idx], errors)
+            if reference_lenses is not None:
+                stats[str(i)]["reference_angles"] = angular_errors(
+                    reference_lenses[i], q[idx], errors
+                )
+    return fitted, stats

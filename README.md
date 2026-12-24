@@ -1,155 +1,97 @@
-# CamCal · 单目与多相机标定
+# CamCal · 五面 ChArUco 相机标定
 
-**一套五面 ChArUco 工装，给单目、双目、四目和更多相机使用。** 五张板都为 420 × 420 mm，每张板有独立编号。装好工装后，更换相机、选择针孔或 KB4 鱼眼模型即可。支持同一相机组混用两种镜头。
+用同一套五面工装标定单目、双目、多目和 EGO 四目相机。支持照片和视频，同一组相机可混用针孔与 KB4 鱼眼镜头。
 
-[五面板打印 PDF](boards/EGO-4B_ChArUco_420mm_A2.pdf) · [工装尺寸图](boards/fixture_charuco_420.svg) · [装配与采集](docs/capture.md#五面工装) · [通用标定指南](docs/general.md) · [EGO 录像](docs/capture.md#录制数据) · [Gazebo](docs/gazebo.md)
+[标定板 PDF（A2，5 页）](boards/EGO-4B_ChArUco_420mm_A2.pdf) · [工装尺寸图](boards/fixture_charuco_420.svg) · [快速开始](#快速开始) · [标定架构](#标定架构) · [Gazebo 仿真](docs/gazebo.md)
 
-## 标定架构
+<p align="center">
+  <img src="docs/images/fixture.png" width="460" alt="Gazebo 中的五面 ChArUco 工装与四目头环">
+</p>
 
-```mermaid
-flowchart TD
-    fixture["五面 ChArUco 标定工装"] --> detect["统一板面识别与角点提取<br/>OpenCV"]
-    detect --> core["统一标定与优化核心<br/>默认 Ceres，可选 SciPy"]
-    core --> mono["单目"]
-    core --> stereo["双目"]
-    core --> multi["多目"]
-    core --> ego["EGO 四目"]
-    mono --> monoOut["内参与畸变"]
-    stereo --> stereoOut["内参、畸变与外参"]
-    multi --> multiOut["内参、畸变与外参"]
-    ego --> egoOut["内参、畸变与外参<br/>留出验证，可选独立验证"]
-```
+## 拍摄要点
 
-- **单目**只需要在不同姿态下看到一块或多块板，输出内参和畸变。
-- **双目与多目**还输出相机之间的外参。相邻相机要在多个同步时刻看到同一块板，可通过中间相机连接整个相机组。
-- **板间夹角和距离无需输入**。每个时刻的每块板各自估计位姿。标定仍依赖板内实际尺寸、平整度、图像清晰度和相机同步。
+五块板的 ArUco 编号各不相同。程序按拍摄时刻分别估计每块板的位姿，**无需测量板间夹角和距离**。
 
-![五面标定工装与四目头环的 Gazebo 示例](docs/images/fixture.png)
+- **打印五个不同的板面。** 按 100% 原尺寸打印，裁好后每块 420 × 420 mm，方格 40 mm，码长 32 mm。实测横、纵各十格都应为 400 mm。[打印与装配](docs/capture.md#五面工装)
+- **不必每帧拍全五块板。** 只拍到局部也可以。单块板至少要有 10 个有效棋盘交点，跨至少 3 行和 3 列且不共线。改变距离和倾角，让交点覆盖画面中心和边缘。
+- **多目要有同板共视。** 用于连接的每对相机至少要有 3 组同步标定帧。每组中两路要拍到同一块板，可以各拍一半。不同相机对可分时拍摄，最终要连通所有相机。[四目拍摄示例](docs/capture.md#如何安排四目共视)
 
 ## 安装
 
-推荐使用 **Mamba 或 Conda** 创建独立的 `camcal` 环境。已在 Ubuntu 22.04 x86_64、Python 3.10 上验证。以下命令都在仓库根目录运行。
+以下命令在仓库根目录运行。已在 Ubuntu 22.04、Python 3.12、OpenCV 4.12 上验证。[升级旧环境与其他安装方式](docs/development.md#环境维护)
 
 ### 首次安装
 
-以下两种方式任选其一。
-
-**Mamba**
-
-```bash
-env -u PYTHONPATH PYTHONNOUSERSITE=1 mamba env create -f environment.yml
-```
-
-**Conda**
+用 Conda 创建 `camcal` 环境。使用 Mamba 时，将命令中的 `conda` 换成 `mamba`。
 
 ```bash
 env -u PYTHONPATH PYTHONNOUSERSITE=1 conda env create -f environment.yml
 ```
 
-[environment.yml](environment.yml) 创建 Python 3.10 环境，并通过 pip 安装 [requirements/all.txt](requirements/all.txt) 中的标定、图形界面、屏幕单板显示、MCAP 和制图依赖。命令开头的环境设置可避免安装时误用 ROS 或 `~/.local` 里的 Python 包。请保留项目指定的 OpenCV 4.5.5，五面板依赖它的 ChArUco 布局和检测接口。
-
 ### 激活和检查
-
-已经有 `camcal` 环境时直接从这里开始。Miniconda 中用 Mamba 创建的环境也可以用 Conda 激活。
 
 ```bash
 conda activate camcal
-python -m pip check
 python calibrate.py --help
 ```
 
-首次检查成功后，每次打开新终端只需激活环境，再运行所需命令。若激活时提示覆盖 `PYTHONPATH`，这是为当前环境隔离 ROS 等外部依赖，退出后会恢复原值。要退出环境，运行 `conda deactivate`。已初始化 Mamba 的终端也可以使用 `mamba activate camcal` 和 `mamba deactivate`。
-
-- 更新依赖、仅安装命令行版本、使用 venv 或 uv，见[环境维护](docs/development.md#环境维护)。
-- Gazebo Fortress 与 C++ 插件依赖见[仿真环境](docs/gazebo.md#环境)。MCAP 解码需要 [FFmpeg](docs/capture.md#mcap-输入)。检查或重新生成 PDF 需要 [Poppler 和字体](docs/development.md#检查或重新生成图纸)。
-
-## 选择入口
-
-| 手上的数据或设备 | 子命令 | 结果 |
-| --- | --- | --- |
-| USB 相机，可通过 OpenCV 读取 | [gui](docs/general.md#实时采集) | 单目拍照、参数、实时矫正与对比图 |
-| 一路视频或一组照片 | [mono](docs/general.md#单目标定) | 内参、畸变、逐次误差与覆盖率 |
-| 双目、四目或更多同步相机 | [rig](docs/general.md#双目与多目) | 各路内参和相对参考相机的外参 |
-| 已有内参 JSON | [undistort](docs/general.md#去畸变) | 矫正图像与新投影内参 |
-| EGOViewer 会话或指定格式的 MCAP | [ego](docs/capture.md) | 候选 YAML、留出验证及可选的独立验证 |
-| 五面工装或显示器 | [print / screen](docs/capture.md#五面工装) | 检查打印图纸或全屏显示一块平面板 |
-| 仅有电脑 | [gazebo](docs/gazebo.md) | 四目仿真、回放与真值对比 |
-| 已有 AprilGrid 或 Kalibr 数据 | [兼容流程](docs/aprilgrid.md) | 适用于原四目数据的分步工具 |
-
 ## 快速开始
 
-激活 `camcal` 后在仓库根目录运行。把输入替换为自己的数据，`--out` 使用新目录。以下命令都默认使用五面工装，无需指定 `--board`。
+以下命令默认使用五面工装。请使用未经矫正的原始画面，把示例路径换成自己的数据，`--out` 指向新目录。若用针孔镜头，请把 `mono` 或 `rig` 命令中的 `fisheye` 换成 `pinhole`。
+
+### 单目
+
+传入一段原始视频或一个照片目录。也可以打开[实时采集界面](docs/general.md#实时采集)拍照标定。
 
 ```bash
-# 单目实时采集和矫正，建议每台相机一个工作目录
-python calibrate.py gui --workspace runs/gui/cam01
-
-# 单目鱼眼，一段视频
-python calibrate.py mono recordings/lens.mp4 --model fisheye --preview --out runs/lens01
-
-# 单目针孔，一个照片目录
-python calibrate.py mono recordings/photos --model pinhole --out runs/lens02
-
-# 双目，每路一个子目录，例如 pair/left 和 pair/right，同名照片代表同一时刻
-python calibrate.py rig recordings/pair --model pinhole --reference left --out runs/pair01
-
-# 多目，每路一个同步视频，front 使用针孔模型，其余镜头指定为鱼眼
-python calibrate.py rig recordings/videos --aligned --model fisheye \
-  --lens front=pinhole --reference front --out runs/rig01
+python calibrate.py mono recordings/lens.mp4 --model fisheye --out runs/mono
 ```
 
-`--aligned` 只适用于已确认同编号帧同步的视频。若存在丢帧或启动时间差，请按时间戳匹配并导出同名图片。屏幕单板、旧单板和普通棋盘的尺寸与五面板不同。
+### 双目或多目
 
-| 已有标定板 | 如何选择 |
-| --- | --- |
-| 五面工装，40 mm 方格、32 mm 码 | 默认，等效于 `--board five` |
-| 原单块 ChArUco，14 × 9 格、20 / 15 mm | 加 `--board charuco`，支持[自定义尺寸](docs/general.md#标定板) |
-| 传统棋盘格，11 × 8 内角点、格长 10 mm | 加 `--board chessboard` |
-| EGO 拍摄屏幕单板 | `ego` 加 `--screen-mm` 和[两轴实测尺寸](docs/capture.md#屏幕单板) |
-
-通用多目默认联合优化各路内参、畸变、相机间外参和各板位姿。可用 `--fix-intrinsics` 固定单目初值。最终内参写入各路的 `intrinsics.json`，相机组结果写入 `rig.json`，平移单位为**米**。EGO 的 `candidate.yaml` 沿用**毫米**。[查看结果字段与验证方法](docs/general.md#结果判读)。
-
-## EGO 录像和 Gazebo
-
-EGO 适配器负责读取出厂参数、同步四路视频和划分验证集。与通用相机共用五面检测器、KB4 投影和联合优化器。
-
-### 使用实机录像
-
-传入完整会话目录，每段包含元数据、标定附件、四路视频和时间戳。只给第一段也能求解并留出部分帧验证。建议另录第二段换轨迹独立验算。
+将 `left.mp4`、`left.csv`、`right.mp4`、`right.csv` 放入 `recordings/pair/`。每路 CSV 的 `timestamp_us` 列逐帧记录同一时钟下的曝光时间（微秒）。下例以左相机为参考。
 
 ```bash
-python calibrate.py ego recordings/train recordings/check --out runs/real_01
+python calibrate.py rig recordings/pair --model fisheye --reference left \
+  --timestamps --out runs/pair
 ```
 
-查看 `cal/report.json` 的覆盖率和警告，以及 `comparison.json` 的独立验证结果。候选参数在 `cal/candidate.yaml`。详见[求解原理与判读](docs/method.md)。原命令 `python calibrate_charuco.py` 仍然可用。程序不会回写设备。
+[时间戳格式](docs/general.md#时间戳配对) · [同步照片、按帧号配对与混合镜头](docs/general.md#双目与多目)
 
-### 运行五面仿真
+### EGO 四目
 
-先按 [Gazebo 环境说明](docs/gazebo.md#环境) 安装系统依赖。公开演示使用通用四目模型和合成参数，无需头环、厂商网格或录像。
+传入完整的 [EGOViewer 会话目录](docs/capture.md#录制数据)或[支持的 MCAP 文件](docs/capture.md#mcap-输入)。第一段用于标定和留出验证，第二段换轨迹独立验证。只有一段时省略 `recordings/check`。
 
 ```bash
-bash gazebo/setup.sh --demo
-python calibrate.py gazebo
+python calibrate.py ego recordings/train recordings/check --out runs/ego
 ```
 
-仿真会自动采集两条轨迹，生成 `runs/gazebo_*/README.md`、检测回放和误差报告。查看交互式场景可单独运行 `bash gazebo/launch.sh`。
+没有设备时，可以[在 Gazebo 中移动四目头环并运行标定](docs/gazebo.md#环境)。
 
-![四路仿真图像中的 ChArUco 检测交点](docs/images/detections.png)
+## 查看结果
 
-公开演示的一次复测中，第一段 29 组拟合、7 组留出，第二段 20 组独立验证。各路独立验证的重投影 RMS 为 **0.232–0.339 px**。[逐路结果与限制](docs/gazebo.md#示例结果) 中说明了测试条件。头环实机精度尚待实拍标定板验收。
+文件都在 `--out` 指定的目录下。外参平移在 `rig.json` 中用**米**，在 EGO 的 YAML 中用**毫米**。
 
-## 仓库结构
+| 入口 | 参数文件 | 质量报告 |
+| --- | --- | --- |
+| [单目](docs/general.md#单目标定) | `intrinsics.json` | `quality.json` |
+| [双目或多目](docs/general.md#结果判读) | `rig.json`、`相机名/intrinsics.json` | `quality.json` |
+| [EGO 四目](docs/method.md#检查结果) | `cal/candidate.yaml` | 留出验证看 `cal/report.json`<br>独立验证看 `comparison.json` |
 
-| 路径 | 内容 |
-| --- | --- |
-| [environment.yml](environment.yml) 和 [requirements/](requirements/) | Conda / Mamba 环境与 Python 依赖 |
-| [calibrate.py](calibrate.py) 和 [camcal/](camcal/) | 命令、单目界面、图像和视频读取、求解与去畸变 |
-| [fixture.py](camcal/fixture.py) 和 [geometry.py](camcal/geometry.py) | 共用五面板识别、板内交点坐标、镜头投影和位姿估计 |
-| [bundle.py](camcal/bundle.py) 和 [ceres_backend.py](camcal/ceres_backend.py) | 单目与多目共用的 Ceres / SciPy 优化器 |
-| [boards/](boards/) | A2 打印文件、板型配置、编号图和工装示意图 |
-| [ego_calibration/](ego_calibration/) | EGO 会话读取、时间同步、出厂参数、候选 YAML 和独立验证 |
-| [gazebo/](gazebo/) | 场景生成器、C++ 鱼眼传感器插件、构建与启动脚本 |
-| [tests/](tests/) | 核心算法、整段视频、屏幕尺度和仿真资产测试 |
-| [docs/](docs/) | 实机采集、仿真、算法、兼容与开发指南 |
+先看报告顶层的 `status` 和 `warnings`。`review` 需要复核，`not_checked` 尚未独立验证，`checked` 表示独立验证未触发警告。鱼眼还要看边缘分区的交点数、RMS 和 P95。**没有观测的区域无法判断精度。**
 
-仓库仅保留可复现代码、定版图纸和公开演示图片。提交前请阅读[开发与数据管理](docs/development.md)及[第三方来源](THIRD_PARTY.md)。
+`mono` 和 `rig` 用 `--check` 传入独立录像。加 `--baseline` 可[对照旧版参数](docs/general.md#与已有参数对照)。实机验收还需换轨迹复拍，用已知距离核对尺度。仿真结果仅用于验证流程。
+
+## 标定架构
+
+```mermaid
+flowchart TD
+    board["五面 ChArUco<br/>标定工装"] --> detect["OpenCV<br/>识别板号<br/>提取棋盘交点"]
+    detect --> core["统一标定与优化<br/>默认 Ceres<br/>可选 SciPy"]
+    core --> mono["单目<br/>内参与畸变"]
+    core --> stereo["双目<br/>内参与畸变<br/>相机间外参"]
+    core --> multi["多目<br/>内参与畸变<br/>相机间外参"]
+    core --> ego["EGO 四目<br/>内参与畸变<br/>相机间外参<br/>留出验证<br/>可选独立验证"]
+```
+
+[单板与棋盘格](docs/general.md#标定板) · [屏幕单板](docs/capture.md#屏幕单板) · [去畸变](docs/general.md#去畸变) · [求解原理](docs/method.md) · [AprilGrid 与 Kalibr](docs/aprilgrid.md) · [代码与测试](docs/development.md) · [第三方来源](THIRD_PARTY.md)

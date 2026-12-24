@@ -1,14 +1,15 @@
 """Initialize mixed rigs from synchronized observations and refine with the common solver."""
 
 from itertools import combinations
-from pathlib import Path
 
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from .angular import angular_errors
 from .bundle import adjust, check_graph
 from .geometry import average, lens_matrix, lens_vector
 from .intrinsics import backend, report_parameters, rms
+from .selection import distinct_count, pose_ids
 
 
 def symmetries(board):
@@ -53,15 +54,22 @@ def pair_pose(left, right, F):
         if nb < 3 or hits.mean() < 0.5:
             return None
         best = average(candidates[np.arange(len(keys)), err.argmin(axis=1)][hits])
-    return best, nb
+    return best, [k for k, ok in zip(keys, hits) if ok]
 
 
-def initialize(observations, reference, F):
+def initialize(observations, reference, F, sizes):
     edges = []
+    poses = {
+        name: pose_ids([v for v, _ in rows.values()], sizes[name])
+        for name, rows in observations.items()
+    }
     for a, b in combinations(observations, 2):
         pair = pair_pose(observations[a], observations[b], F)
         if pair:
-            T, n = pair
+            T, common = pair
+            if any(count_distinct_shared(poses[name], common) < 3 for name in (a, b)):
+                continue
+            n = len({k[0] for k in common})
             edges.append((n, a, b, T))
     transforms = {reference: np.eye(4)}
     while len(transforms) < len(observations):
@@ -79,7 +87,14 @@ def initialize(observations, reference, F):
     return transforms, [{"source": a, "target": b, "inlier_frames": n} for n, a, b, _ in edges]
 
 
-def aligned_groups(observations, transforms, F):
+def count_distinct_shared(poses, common):
+    shared = {}
+    for stamp, face in common:
+        shared.setdefault(stamp, {})[face] = poses[stamp][face]
+    return distinct_count(shared)
+
+
+def aligned_groups(observations, transforms, F, *, validation=False):
     """Express each observation in a shared local panel coordinate system."""
     groups = {}
     for name, by_key in observations.items():
@@ -87,7 +102,7 @@ def aligned_groups(observations, transforms, F):
         for key, (v, T) in by_key.items():
             groups.setdefault(key, []).append((name, v, inv @ T @ F))
     for key, items in sorted(groups.items()):
-        if len(items) < 2:
+        if len(items) < 2 and not validation:
             continue
         options = np.stack([item[2] for item in items])
         # Ignore a grossly inconsistent camera pose, e.g. a dropped video frame.
@@ -99,12 +114,12 @@ def aligned_groups(observations, transforms, F):
         rows = []
         for (name, v, choices), errors in zip(items, distances):
             j = errors.argmin()
-            if errors[j] > 1:
+            if errors[j] > 1 and not validation:
                 continue
             poses.append(choices[j])
             points = (v.points - F[j, :3, 3]) @ F[j, :3, :3]
             rows.append((name, points, v, F[j]))
-        if len(rows) >= 2:
+        if len(rows) >= 2 or validation:
             yield key, average(np.stack(poses)), rows
 
 
@@ -129,9 +144,12 @@ def solve_rig(solutions, reference=None, *, fix_intrinsics=False):
             raise ValueError("所有相机必须使用同一标定板规格")
         models.append(report["model"])
         lenses.append(lens_vector(report["K"], report["D"]))
-        observations[name] = {(Path(v.frame).stem, v.face): (v, poses[v.key]) for v in views}
+        observations[name] = {v.shared_key: (v, poses[v.key]) for v in views}
+        if len(observations[name]) != len(views):
+            raise ValueError(f"{name} 同一个时间戳有重复的板面观测")
     F = symmetries(board)
-    T, edges = initialize(observations, reference, F)
+    sizes = {name: row[0]["image_size"] for name, row in solutions.items()}
+    T, edges = initialize(observations, reference, F, sizes)
     ids = {name: i for i, name in enumerate(names)}
     records, seeds, links = {}, {}, {}
     matches = []
@@ -184,11 +202,13 @@ def solve_rig(solutions, reference=None, *, fix_intrinsics=False):
         report, per_view = report_parameters(initial, views, K, D, poses)
         report.update(stage="rig", backend=solver, mono_rms_px=initial["rms"])
         reports[name] = report
-        e = np.concatenate(
-            [err for v, err in zip(views, per_view) if links[name, v.key][0] in shared]
-        )
+        common = [(v, err) for v, err in zip(views, per_view) if links[name, v.key][0] in shared]
+        e = np.concatenate([err for _, err in common])
         shared_errors.append(e)
         camera = {field: report[field] for field in ("model", "image_size", "K", "D")}
+        if camera["model"] == "fisheye":
+            pixels = np.vstack([v.pixels for v, _ in common])
+            camera["angular_errors"] = angular_errors(k, pixels, e)
         camera.update(
             T_cam_from_ref=M.tolist(),
             rms_px=rms(e),

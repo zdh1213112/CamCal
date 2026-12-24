@@ -2,21 +2,9 @@
 
 import cv2
 import numpy as np
+import pyceres as ceres
 
 from .geometry import lens_matrix, pack
-
-try:
-    import pyceres as ceres
-except ModuleNotFoundError:
-    # Keep the original Ubuntu project-local installation usable.
-    import sys
-
-    from . import ROOT
-
-    if not (ROOT / ".deps").is_dir():
-        raise
-    sys.path.append(str(ROOT / ".deps"))
-    import pyceres as ceres
 
 
 class Prior(ceres.CostFunction):

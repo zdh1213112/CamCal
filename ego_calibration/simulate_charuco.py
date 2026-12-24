@@ -68,7 +68,7 @@ def render(cam, rays, panels):
 def simulate(frames=1, distance=0.40, angle=65, seed=420, write_frame=None):
     truth = demo_cameras()
     patterns = [
-        np.pad(charuco(i).draw((1400, 1400), marginSize=0), 35, constant_values=255)
+        np.pad(charuco(i).generateImage((1400, 1400), marginSize=0), 35, constant_values=255)
         for i in OFFSETS
     ]
     grid = configuration()

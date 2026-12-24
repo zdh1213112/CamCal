@@ -47,7 +47,7 @@ def targets(g, count, out):
     size = g["tagSize"] * 1000
     parts = [[] for _ in range(count)]
     for i, b, p in layout(g, count):
-        marker = cv2.aruco.drawMarker(dictionary, i, 8)[::-1, ::-1]
+        marker = cv2.aruco.generateImageMarker(dictionary, i, 8)[::-1, ::-1]
         x, y = p[3, :2] * 1000 + size
         path = "".join(f"M{c} {r}h1v1h-1z" for r, c in zip(*np.where(marker == 0)))
         parts[b].append(f'<path transform="translate({x} {y}) scale({size / 8})" d="{path}"/>')

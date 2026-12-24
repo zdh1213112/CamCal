@@ -38,7 +38,7 @@ def generate():
             if b != board:
                 continue
             x, y = p[3, :2] * 1000 + 60
-            marker = cv2.aruco.drawMarker(d, i, 8)[::-1, ::-1]
+            marker = cv2.aruco.generateImageMarker(d, i, 8)[::-1, ::-1]
             for r, c in zip(*np.where(marker == 0)):
                 pdf.rect(37 + x + 7.5 * c, 680.5 - y - 7.5 * (r + 1), 7.5, 7.5, stroke=0, fill=1)
         pdf.setFont("Helvetica-Bold", 7)

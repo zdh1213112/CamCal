@@ -73,7 +73,7 @@ def visual(link, name, T, color, size=None, mesh=None, collision=False):
 def make_board(name, offset):
     folder = ASSET / name
     folder.mkdir(exist_ok=True, parents=True)
-    im = np.pad(charuco(offset).draw((2800, 2800), marginSize=0), 70, constant_values=255)
+    im = np.pad(charuco(offset).generateImage((2800, 2800), marginSize=0), 70, constant_values=255)
     if not cv2.imwrite(str(folder / "face.png"), im):
         raise OSError("texture")
     (folder / "face.mtl").write_text(

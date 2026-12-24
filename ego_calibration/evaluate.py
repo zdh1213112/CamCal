@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 import yaml
 
+from camcal.angular import angular_warnings
+from camcal.precision import compare_scores, parameter_change
 from ego_calibration.solve import (
     average,
     camera_file,
@@ -45,11 +47,11 @@ def parameters(config, data):
     return k, A
 
 
-def evaluate(data, config, rig):
+def evaluate(data, config, rig, *, baseline=None):
     k = np.array([cam["kb"] for cam in data["factory"]])
     C = np.array([cam["T"] for cam in data["factory"]])
     K, A = parameters(config, data)
-    records, init = prepare(data, k, C)
+    records, init = prepare(data, k, C, validation=True)
     frames = sorted(records)
     B = np.eye(4)[None]
     if data["boards"] > 1 and not rig:
@@ -78,14 +80,39 @@ def evaluate(data, config, rig):
     if any(len(visible_times(i)) < 3 for i in range(4)):
         raise ValueError("Insufficient camera coverage")
     _, base = fit(records, frames, F, k, C, B, "validate")
-    _, new = fit(records, frames, F, K, A, B, "validate")
-    return {
+    reference_lenses = None
+    if baseline is not None:
+        if baseline.get("simulation_only") and not str(data.get("source", "")).startswith(
+            "gazebo://"
+        ):
+            raise ValueError("不能将 Gazebo 仿真参数作为实机标定基准")
+        reference_lenses, reference_cam = parameters(baseline, data)
+        _, previous = fit(records, frames, F, reference_lenses, reference_cam, B, "validate")
+    _, new = fit(records, frames, F, K, A, B, "validate", reference_lenses=reference_lenses)
+    warnings = []
+    for name, camera in new.items():
+        warnings.extend(f"cam_{name} {w}" for w in angular_warnings(camera["angular_errors"]))
+        if any(camera[field] > base[name][field] for field in ("rms_px", "p95_px")):
+            warnings.append(f"cam_{name} 独立验证 RMS 或 P95 高于出厂参数，请复核")
+    result = {
         "grid": data["grid"],
         "source": data["source"],
         "device": data["device"],
         "factory": base,
         "candidate": new,
-    }, camera_file(data, K, A)
+        "warnings": warnings,
+    }
+    if baseline is not None:
+        angles = {name: row.pop("reference_angles") for name, row in new.items()}
+        comparison = compare_scores(previous, new, angles)
+        for i, lens in enumerate(K):
+            comparison["cameras"][str(i)]["parameter_change"] = parameter_change(
+                reference_lenses[i], lens, reference_cam[i], A[i]
+            )
+        result["baseline_comparison"] = comparison
+        warnings.extend(comparison["warnings"])
+    result["status"] = "review" if warnings else "checked"
+    return result, camera_file(data, K, A)
 
 
 if __name__ == "__main__":

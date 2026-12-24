@@ -7,6 +7,8 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .angular import format_angular
+
 FISHEYE_NATURAL_FOCAL_SCALE = 1.0
 FISHEYE_WIDE_FOCAL_SCALE = 0.70
 
@@ -338,6 +340,12 @@ def format_calibration_result(result: dict[str, object]) -> str:
         )
     if result.get("recovered_poses"):
         lines.append(f"重新估计了 {len(result['recovered_poses'])} 个板面位姿")
+    if result.get("initialization", {}).get("method") == "staged_kb4":
+        lines.append("使用 KB4 分阶段初始化")
+    if result.get("outlier_corners"):
+        lines.append(f"训练集剔除 {len(result['outlier_corners'])} 个异常交点")
+    if result.get("angular_errors"):
+        lines.extend(["训练集按离轴角统计 RMS", format_angular(result["angular_errors"])])
     lines.extend(result.get("warnings", []))
     outlier_images = result.get("outlier_images") or []
     if outlier_images:

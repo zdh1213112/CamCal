@@ -105,7 +105,7 @@ class FixtureWorkflow(TestCase):
             root = Path(tmp)
             images = root / "photos"
             images.mkdir()
-            pattern = charuco(150).draw((900, 900))
+            pattern = charuco(150).generateImage((900, 900))
             src = np.array([[0, 0], [900, 0], [900, 900], [0, 900]], np.float32)
             points = np.c_[(src - 450) / 2250.0, np.zeros(4)]
             K = np.array([[720.0, 0, 480], [0, 725, 360], [0, 0, 1]])

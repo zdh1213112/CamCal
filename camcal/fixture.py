@@ -77,15 +77,20 @@ def screen_configuration(active_mm):
 
 
 def charuco(offset):
-    # Match cv2.aruco.CharucoBoard_create in the local MultiCal checkout.
-    if not hasattr(AR, "CharucoBoard_create"):
-        raise RuntimeError("此板使用 OpenCV 4.5 偶数行布局，请按 requirements.txt 安装依赖")
+    """Build the published 10x10 pattern with its original global marker IDs."""
+    if offset not in OFFSETS:
+        raise ValueError(f"未知板面起始 ID {offset}")
     dictionary = AR.getPredefinedDictionary(AR.DICT_5X5_1000)
-    dictionary.bytesList = dictionary.bytesList[offset : offset + 50].copy()
-    board = AR.CharucoBoard_create(COLS, ROWS, SQUARE, MARKER, dictionary)
-    if not np.allclose(board.objPoints[0][0], [0.004, 0.396, 0]):
-        raise RuntimeError("OpenCV 棋盘布局不符，请使用 requirements.txt 指定的 OpenCV")
+    ids = np.arange(offset, offset + COLS * ROWS // 2, dtype=np.int32)
+    board = AR.CharucoBoard((COLS, ROWS), SQUARE, MARKER, dictionary, ids)
+    board.setLegacyPattern(True)
     return board
+
+
+def legacy_corner_ids(native_ids):
+    """Preserve 4.5 observation files. Layout parity and corner numbering are separate."""
+    row, col = np.divmod(np.asarray(native_ids), COLS - 1)
+    return (ROWS - 2 - row) * (COLS - 1) + col
 
 
 def object_points(ids):
@@ -103,6 +108,12 @@ def object_points(ids):
     return np.column_stack((ids % 9 + 1, 9 - ids // 9, np.zeros(len(ids)))) * SQUARE
 
 
+def corner_id(point):
+    """Original board-local ID, independent of how the visible subset was sorted."""
+    x, y = np.rint(np.asarray(point[:2]) / SQUARE).astype(int)
+    return int((ROWS - 1 - y) * (COLS - 1) + x - 1)
+
+
 def panel_observation(grid, indices, pixels):
     """Use identical geometry and acceptance tests for every input adapter."""
     p = object_points(indices)
@@ -111,13 +122,16 @@ def panel_observation(grid, indices, pixels):
     q = np.asarray(pixels, dtype=np.float64)
     if q.shape != (len(p), 2) or not np.isfinite(q).all():
         raise ValueError("ChArUco 角点数据无效")
-    if len(p) < max(10, grid["min_points"]):
-        return None
-    if any(np.unique(p[:, axis]).size < grid["min_rows"] for axis in (0, 1)):
-        return None
-    if np.linalg.matrix_rank(p[:, :2] - p[0, :2]) < 2:
-        return None
-    return p, q
+    return (p, q) if sufficient_geometry(p, grid) else None
+
+
+def sufficient_geometry(points, grid=GRID):
+    """Apply the same minimum support before and after filtering individual corners."""
+    return (
+        len(points) >= max(10, grid["min_points"])
+        and all(np.unique(points[:, axis]).size >= grid["min_rows"] for axis in (0, 1))
+        and np.linalg.matrix_rank(points[:, :2] - points[0, :2]) == 2
+    )
 
 
 def groups_from_hits(data):
@@ -138,19 +152,44 @@ def groups_from_hits(data):
     return groups
 
 
+def refine_intersections(gray, points, indices, radius=3):
+    """Refine only in-bounds saddles and reject large jumps toward marker borders."""
+    if indices is None or points is None:
+        return None, None
+    xy = points.reshape(-1, 2)
+    keep = ((xy >= 5) & (xy < np.array(gray.shape[::-1]) - 5)).all(axis=1)
+    if not keep.any():
+        return None, None
+    raw = xy[keep]
+    refined = cv2.cornerSubPix(
+        gray,
+        raw.copy(),
+        (radius, radius),
+        (-1, -1),
+        (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01),
+    )
+    stable = np.linalg.norm(refined - raw, axis=1) <= 2.0
+    if not stable.any():
+        return None, None
+    return refined[stable], indices.ravel()[keep][stable]
+
+
 class Detector:
     """One marker search per image. Interpolate each board in its own local ID range."""
 
     def __init__(self, grid):
-        self.dictionary = AR.getPredefinedDictionary(AR.DICT_5X5_1000)
         self.num_boards = len(grid["offsets"])
-        self.board = charuco(0)
-        self.params = AR.DetectorParameters_create()
+        board = charuco(0)
+        params = AR.DetectorParameters()
         for key, value in grid["aruco_params"].items():
-            setattr(self.params, key, value)
+            setattr(params, key, value)
+        self.markers = AR.ArucoDetector(board.getDictionary(), params)
+        interpolation = AR.CharucoParameters()
+        interpolation.minMarkers = 2
+        self.corners = AR.CharucoDetector(board, interpolation, params)
 
     def detect(self, gray):
-        markers, ids, _ = AR.detectMarkers(gray, self.dictionary, parameters=self.params)
+        markers, ids, _ = self.markers.detectMarkers(gray)
         if ids is None:
             return []
         counts = Counter(ids.ravel())
@@ -166,29 +205,14 @@ class Detector:
             local, quads = zip(*group)
             # No pinhole distortion here. Use local homographies and subpixel
             # refinement in the original image, then apply the lens model in the solver.
-            n, points, indices = AR.interpolateCornersCharuco(
-                list(quads),
-                np.asarray(local, np.int32).reshape(-1, 1),
+            points, indices, _, _ = self.corners.detectBoard(
                 gray,
-                self.board,
-                minMarkers=2,
+                markerCorners=quads,
+                markerIds=np.asarray(local, np.int32).reshape(-1, 1),
             )
-            if n:
-                xy = points.reshape(-1, 2)
-                keep = ((xy >= 5) & (xy < np.array(gray.shape[::-1]) - 5)).all(axis=1)
-                if keep.any():
-                    # Small window avoids pulling a saddle toward a nearby marker border.
-                    raw = xy[keep]
-                    refined = cv2.cornerSubPix(
-                        gray,
-                        raw.copy(),
-                        (3, 3),
-                        (-1, -1),
-                        (cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_MAX_ITER, 30, 0.01),
-                    )
-                    stable = np.linalg.norm(refined - raw, axis=1) <= 2.0
-                    if stable.any():
-                        hits.append(
-                            [b, indices.ravel()[keep][stable].tolist(), refined[stable].tolist()]
-                        )
+            xy, indices = refine_intersections(gray, points, indices)
+            if indices is not None:
+                ids = legacy_corner_ids(indices)
+                order = np.argsort(ids)
+                hits.append([b, ids[order].tolist(), xy[order].tolist()])
         return hits

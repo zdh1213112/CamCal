@@ -16,16 +16,15 @@ def raster(width, height, side=1200):
         raise ValueError("棋盘像素边长须为 50 的倍数、至少 400，四周留出至少 40 像素")
     canvas = np.full((height, width), 255, dtype=np.uint8)
     y, x = (height - side) // 2, (width - side) // 2
-    canvas[y : y + side, x : x + side] = charuco(0).draw((side, side), marginSize=0)
+    canvas[y : y + side, x : x + side] = charuco(0).generateImage((side, side), marginSize=0)
     return canvas
 
 
 def display(name, side, list_only=False):
-    from PyQt5.QtCore import Qt
-    from PyQt5.QtGui import QImage, QPixmap
-    from PyQt5.QtWidgets import QApplication, QLabel
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QImage, QPixmap
+    from PySide6.QtWidgets import QApplication, QLabel
 
-    QApplication.setAttribute(Qt.AA_DisableHighDpiScaling)
     app = QApplication([sys.argv[0]])
     screens = app.screens()
     for screen in screens:
@@ -65,7 +64,7 @@ def display(name, side, list_only=False):
         flush=True,
     )
     view.showFullScreen()
-    return app.exec_()
+    return app.exec()
 
 
 if __name__ == "__main__":

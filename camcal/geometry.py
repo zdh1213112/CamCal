@@ -95,27 +95,55 @@ def project_lens(model, k, xyz):
     return cv2.projectPoints(xyz, np.zeros(3), np.zeros(3), lens_matrix(k), k[4:])[0].reshape(-1, 2)
 
 
-def estimate(k, p, q):
-    K = lens_matrix(k)
-    cam = Camera("local", K, k[4:], np.eye(3), np.zeros(3))
-    rays = cam.unproject(q)
-    if not np.isfinite(rays).all() or np.linalg.norm(rays.mean(0)) < 1e-8:
-        return None
-    V = look_at(rays.mean(0))
-    rays = rays @ V.T
-    if np.min(rays[:, 2]) < 0.1:
-        return None
+def panel_pose(model, k, p, q, *, ransac_px=None):
+    """PnP in the camera or a virtual pinhole looking towards a fisheye panel."""
+    K, D, V = lens_matrix(k), k[4:], np.eye(3)
+    if model == "fisheye":
+        cam = Camera("local", K, D, np.eye(3), np.zeros(3))
+        rays = cam.unproject(q)
+        if not np.isfinite(rays).all() or np.linalg.norm(rays.mean(0)) < 1e-8:
+            return None
+        V = look_at(rays.mean(0))
+        local = rays @ V.T
+        if np.min(local[:, 2]) < 0.1:
+            return None
+        q, K, D = local[:, :2] / local[:, 2:], np.eye(3), None
+        if ransac_px is not None:
+            # This threshold only seeds PnP. Confirm outliers in original pixels.
+            ransac_px /= min(k[:2])
+    elif model != "pinhole":
+        raise ValueError(f"未知镜头模型 {model}")
     try:
-        ok, r, t = cv2.solvePnP(
-            p, rays[:, :2] / rays[:, 2:], np.eye(3), None, flags=cv2.SOLVEPNP_ITERATIVE
-        )
+        if ransac_px is None:
+            ok, r, t = cv2.solvePnP(p, q, K, D, flags=cv2.SOLVEPNP_ITERATIVE)
+        else:
+            ok, r, t, _ = cv2.solvePnPRansac(
+                p,
+                q,
+                K,
+                D,
+                iterationsCount=150,
+                reprojectionError=ransac_px,
+                confidence=0.999,
+                flags=cv2.SOLVEPNP_ITERATIVE,
+            )
     except cv2.error:
         return None
     if not ok or not np.isfinite(t).all() or not np.isfinite(r).all():
         return None
+    R = cv2.Rodrigues(r)[0]
+    if np.any(p @ R[2] + t[2, 0] <= 0):
+        return None
     T = np.eye(4)
-    T[:3, :3], T[:3, 3] = V.T @ cv2.Rodrigues(r)[0], V.T @ t.ravel()
-    err = np.linalg.norm(cam.project(p @ T[:3, :3].T + T[:3, 3]) - q, axis=1)
+    T[:3, :3], T[:3, 3] = V.T @ R, V.T @ t.ravel()
+    return T
+
+
+def estimate(k, p, q):
+    T = panel_pose("fisheye", k, p, q)
+    if T is None:
+        return None
+    err = np.linalg.norm(project_kb4(k, p @ T[:3, :3].T + T[:3, 3]) - q, axis=1)
     return T if np.max(err) < 12 else None
 
 

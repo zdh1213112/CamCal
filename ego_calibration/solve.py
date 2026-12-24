@@ -10,8 +10,10 @@ import numpy as np
 import yaml
 from scipy.spatial.transform import Rotation
 
+from camcal.angular import angular_warnings
 from camcal.bundle import adjust
 from camcal.bundle import check_graph as shared_graph
+from camcal.corners import fisheye_seed, residuals, robust_pose, screen_corners
 from camcal.geometry import Camera, average, estimate, pack, project_kb4, transform, unpack
 from ego_calibration.camera import load_cameras
 from ego_calibration.capture import layout
@@ -36,7 +38,16 @@ __all__ = [
 ]
 
 
-def prepare(data, k, C, station=False):
+def holdout(frames):
+    return sorted(frames)[4::5]
+
+
+def prepare(data, k, C, station=False, *, filter_corners=False, validation=False, diagnostics=None):
+    if validation and filter_corners:
+        raise ValueError("独立验证必须保留全部原始交点")
+    five = data["grid"].get("target_type") == "charuco" and data["boards"] == 5
+    if filter_corners and not five:
+        raise ValueError("逐角点筛选仅适用于五面 ChArUco 工装")
     if data["grid"].get("target_type") == "charuco":
         from camcal.fixture import groups_from_hits
 
@@ -50,12 +61,40 @@ def prepare(data, k, C, station=False):
         groups = {
             key: tuple(map(np.vstack, zip(*group))) for key, group in raw.items() if len(group) >= 3
         }
+    robust = five and (filter_corners or validation)
+    seed = fisheye_seed if robust else estimate
+    localized = {(f, c, b): seed(k[c], p, q) for (f, c, b), (p, q) in groups.items()}
+    # A holdout uses the original measurements even if one point needs a robust PnP seed.
+    held = set(holdout({f for (f, _, _), pose in localized.items() if pose is not None}))
+    removed, unlocalized = [], []
     records, initial = {}, {}
-    for (f, c, b), (p, q) in groups.items():
-        T = estimate(k[c], p, q)
-        if T is not None:
-            records.setdefault(f, []).append((c, b, p, q))
-            initial.setdefault(f, {}).setdefault(b, []).append(np.linalg.inv(C[c]) @ T)
+    for (f, c, b), T in localized.items():
+        p, q = groups[f, c, b]
+        if T is None and five and (validation or f in held):
+            if not robust:
+                T = robust_pose("fisheye", k[c], p, q)
+            if T is None:
+                raise ValueError(
+                    f"验证无法定位第 {f} 组 cam_{c} 板号 {b}，请复查检测结果和出厂参数"
+                )
+        if T is None:
+            unlocalized.append({"frame": f, "camera": c, "face": b})
+            continue
+        if filter_corners and f not in held:
+            err = residuals("fisheye", k[c], p, q, T)
+            screened = screen_corners("fisheye", k[c], p, q, err)
+            if screened is not None:
+                keep, T, details = screened
+                p, q = p[keep], q[keep]
+                removed.extend({"frame": f, "camera": c, "face": b, **row} for row in details)
+        records.setdefault(f, []).append((c, b, p, q))
+        initial.setdefault(f, {}).setdefault(b, []).append(np.linalg.inv(C[c]) @ T)
+    if diagnostics is not None:
+        diagnostics.update(
+            corner_filter_enabled=filter_corners,
+            outlier_corners=removed,
+            unlocalized_panels=unlocalized,
+        )
     if not station and len(records) < 12:
         raise ValueError(
             f"仅 {len(records)} 组符合板几何，至少需要 12 组不同位姿。请核对板型、尺寸、ID 和录像。"
@@ -84,7 +123,7 @@ def initialize_boards(initial, frames, n):
 BACKEND = os.getenv("EGO_SOLVER", os.getenv("CAMCAL_SOLVER", "ceres"))
 
 
-def fit(records, frames, F, k, C, B, mode):
+def fit(records, frames, F, k, C, B, mode, *, reference_lenses=None):
     # The EGO adapter supplies measured lens priors and the legacy output shape.
     (intr, cam, boards, poses), stats = adjust(
         records,
@@ -97,6 +136,7 @@ def fit(records, frames, F, k, C, B, mode):
         backend=BACKEND,
         mode=mode,
         factory_prior=True,
+        reference_lenses=reference_lenses,
     )
     return (np.stack(intr), cam, boards, poses), stats
 
@@ -166,14 +206,17 @@ def summarize_boards(keys, poses):
     return output
 
 
-def solve(data, out, rig=None, station=False, learn_rig=False):
+def solve(data, out, rig=None, station=False, learn_rig=False, *, filter_corners=False):
     free = data["boards"] > 1 and rig is None and not learn_rig
     k = np.array([cam["kb"] for cam in data["factory"]], float)
     C = np.array([cam["T"] for cam in data["factory"]], float)
     if station and (learn_rig or data["boards"] < 2):
         raise ValueError("单帧需要多板，无法同时建立刚性靶架")
-    records, init = prepare(data, k, C, station)
-    test = sorted(records)[4::5]
+    diagnostics = {}
+    records, init = prepare(
+        data, k, C, station, filter_corners=filter_corners, diagnostics=diagnostics
+    )
+    test = holdout(records)
     train = sorted(records.keys() - set(test))
     original_train, original_test = train, test
     edges = None
@@ -259,6 +302,10 @@ def solve(data, out, rig=None, station=False, learn_rig=False):
         raise ValueError("标定架与头环之间的相对运动不足")
     (K, A, B, fitted), training = fit(records, train, F, k, C, B, "learn" if learn_rig else "fixed")
     warnings = []
+    if diagnostics["unlocalized_panels"]:
+        warnings.append(
+            f"{len(diagnostics['unlocalized_panels'])} 个训练板面无法定位，请复核检测图"
+        )
     if station:
         factory = candidate = None
         warnings.append(
@@ -268,20 +315,15 @@ def solve(data, out, rig=None, station=False, learn_rig=False):
         V = poses(test)
         _, factory = fit(records, test, V, k, C, B, "validate")
         _, candidate = fit(records, test, V, K, A, B, "validate")
-    for i, v in enumerate(K):
-        angle = np.linspace(0, np.pi / 2, 256)
-        if (
-            min(v[:2]) <= 0
-            or np.min(1 + sum((3 + 2 * j) * d * angle ** (2 * j + 2) for j, d in enumerate(v[4:])))
-            <= 0
+    for i, ratio in enumerate(coverage):
+        key = str(i)
+        warnings.extend(f"cam_{i} {w}" for w in angular_warnings(training[key]["angular_errors"]))
+        if ratio < 0.5:
+            warnings.append(f"cam_{i} 交点凸包覆盖率低于 50%，请补拍画面四周")
+        if not station and any(
+            candidate[key][field] >= factory[key][field] for field in ("rms_px", "p95_px")
         ):
-            warnings.append(f"cam_{i} invalid focal length or non-monotonic KB4 within 90 degrees")
-        if (
-            coverage[i] < 0.5
-            or not station
-            and candidate[str(i)]["rms_px"] >= factory[str(i)]["rms_px"]
-        ):
-            warnings.append(f"cam_{i} coverage below 50% or no validation improvement")
+            warnings.append(f"cam_{i} 留出验证 RMS 或 P95 未优于出厂参数，请复核")
     report = {
         "grid": data["grid"],
         "backend": BACKEND,
@@ -292,10 +334,12 @@ def solve(data, out, rig=None, station=False, learn_rig=False):
         "independent_boards": free,
         "shared_timestamps": edges,
         "hull_fraction": coverage,
+        **diagnostics,
         "training": training,
         "factory": factory,
         "candidate": candidate,
         "warnings": warnings,
+        "status": "review" if warnings else "not_checked",
         "baseline_mm": [float(np.linalg.norm(t[:3, 3]) * 1000) for t in A],
     }
     out.mkdir(parents=True, exist_ok=False)
@@ -320,6 +364,7 @@ if __name__ == "__main__":
     group.add_argument("--rig", type=Path)
     group.add_argument("--learn-rig", action="store_true")
     ap.add_argument("--station", action="store_true")
+    ap.add_argument("--filter-corners", action="store_true", help="开启五面板训练集逐角点筛选")
     a = ap.parse_args()
     print(
         json.dumps(
@@ -329,6 +374,7 @@ if __name__ == "__main__":
                 json.loads(a.rig.read_text()) if a.rig else None,
                 a.station,
                 a.learn_rig,
+                filter_corners=a.filter_corners,
             ),
             indent=2,
         )

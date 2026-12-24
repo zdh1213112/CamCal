@@ -15,7 +15,7 @@ python -m ego_calibration.capture --target aprilgrid --boards 5 --out runs/svg
 
 第一条生成 `output/pdf/EGO-4B_A1.pdf`，第二条生成连续编号的五张 SVG。每块板使用 36 个码，第一块从 0 开始。
 
-实拍检测使用带 `scripts/ego_detector.py` 和已编译 Python 扩展的 [ego-apriltag](https://github.com/zdh1213112/ego-apriltag)。设置 `EGO_SCRIPTS` 为该项目的 scripts 目录。CPU 为默认，外部 CUDA 后端已编译时可给提取命令加 `--device cuda`。
+实拍检测使用带 `scripts/ego_detector.py` 和已编译 Python 扩展的 [ego-apriltag](https://github.com/zdh1213112/ego-apriltag)。Python 扩展需使用当前 Python 3.12 和 NumPy 2 重新编译，旧版 CPython 3.10 的二进制扩展无法直接导入。设置 `EGO_SCRIPTS` 为该项目的 scripts 目录。CPU 为默认，外部 CUDA 后端已编译时可给提取命令加 `--device cuda`。
 
 ```bash
 export EGO_SCRIPTS=/path/to/ego-apriltag/scripts

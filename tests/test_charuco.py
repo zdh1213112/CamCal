@@ -58,19 +58,38 @@ def make_recording(path, seed, n):
 
 
 class CharucoTests(unittest.TestCase):
+    def test_legacy_saved_corner_ids(self):
+        # Coordinates of the four extreme intersections in observations.json from 4.5.
+        ids = [0, 8, 72, 80]
+        np.testing.assert_allclose(
+            object_points(ids)[:, :2], [[0.04, 0.36], [0.36, 0.36], [0.04, 0.04], [0.36, 0.04]]
+        )
+        grid = configuration()
+        self.assertEqual(grid["layout"], "opencv45_legacy")
+        # A deliberately asymmetric subset exercises coordinates and pixel correspondence.
+        saved = [0, 1, 2, 8, 10, 11, 19, 20, 21, 72, 80]
+        pixels = [[10 + 40 * (i % 9 + 1), 10 + 40 * (9 - i // 9)] for i in saved]
+        data = {"grid": grid, "boards": 5, "hits": [[0, 0, 4, saved, pixels]]}
+        xyz, xy = groups_from_hits(data)[0, 0, 4]
+        np.testing.assert_allclose(xyz[:, :2] * 1000 + 10, xy)
+
     def test_all_boards_and_orientation(self):
         det = Detector(configuration())
         for b, offset in enumerate(OFFSETS):
-            im = np.pad(charuco(offset).draw((800, 800), marginSize=0), 20, constant_values=255)
+            board = charuco(offset)
+            self.assertTrue(board.getLegacyPattern())
+            np.testing.assert_array_equal(board.getIds().ravel(), np.arange(offset, offset + 50))
+            im = np.pad(board.generateImage((800, 800)), 20, constant_values=255)
             ((idx, ids, xy),) = det.detect(im)
             self.assertEqual(idx, b)
-            self.assertEqual(sorted(ids), list(range(81)))
+            self.assertEqual(ids, list(range(81)))
+            np.testing.assert_allclose(xy[0], [100, 740], atol=1.1)
             np.testing.assert_allclose(xy, object_points(ids)[:, :2] * 2000 + 20, atol=1.1)
 
     def test_partial_and_duplicate_ids(self):
         det = Detector(configuration())
         images = [
-            np.pad(charuco(offset).draw((600, 600), marginSize=0), 15, constant_values=255)
+            np.pad(charuco(offset).generateImage((600, 600), marginSize=0), 15, constant_values=255)
             for offset in (50, 200)
         ]
         seen = det.detect(np.hstack(images)[100:550])

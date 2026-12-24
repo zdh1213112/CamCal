@@ -28,7 +28,9 @@ class ScreenTest(unittest.TestCase):
         np.testing.assert_allclose(
             q, p[:, :2] * [1200 / 0.280, 1200 / 0.2795] + [680, 120], atol=1.1
         )
-        self.assertFalse(det.detect(np.pad(charuco(50).draw((800, 800)), 50, constant_values=255)))
+        self.assertFalse(
+            det.detect(np.pad(charuco(50).generateImage((800, 800)), 50, constant_values=255))
+        )
         for invalid in ([0, 0], [-100, -100], [280, 240], [280, float("nan")], [280]):
             with self.assertRaises(ValueError):
                 screen_configuration(invalid)

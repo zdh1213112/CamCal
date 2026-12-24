@@ -2,4 +2,3 @@
 -r gui.txt
 -r mcap.txt
 -r print.txt
--r screen.txt

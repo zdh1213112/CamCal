@@ -1,4 +1,4 @@
-"""Print and check five MultiCal-compatible boards in the local OpenCV 4.5 layout."""
+"""Print and check five MultiCal-compatible boards using the published OpenCV 4.5 pattern."""
 
 import argparse
 import subprocess
@@ -7,13 +7,11 @@ from pathlib import Path
 
 import cv2
 import numpy as np
-import yaml
 from PIL import Image, ImageDraw, ImageFont
 from reportlab.lib.units import mm
 from reportlab.pdfgen.canvas import Canvas
 
 from camcal.fixture import (
-    CONFIG,
     NAMES,
     Detector,
     charuco,
@@ -38,7 +36,7 @@ def draw_face(pdf, offset):
                 pdf.rect(x, y, 40, 40, fill=1, stroke=0)
                 continue
             idx = offset + row * 5 + col // 2
-            bits = AR.drawMarker(DICT, idx, 7)
+            bits = AR.generateImageMarker(DICT, idx, 7)
             pdf.rect(x + 4, y + 4, 32, 32, fill=1, stroke=0)
             pdf.setFillGray(1)
             for r, c in zip(*np.where(bits == 255)):
@@ -89,14 +87,11 @@ def verify(pdf, offsets, folder):
     subprocess.run(["pdftoppm", "-r", "101.6", "-gray", str(pdf), str(folder / "page")], check=True)
     paths = sorted(folder.glob("page-*.pgm"))
     assert len(paths) == 5
-    params = AR.DetectorParameters_create()
-    for key, value in yaml.safe_load(CONFIG.read_text())["aruco_params"].items():
-        setattr(params, key, value)
     detector = Detector(configuration())
     seen = set()
     for path, start in zip(paths, offsets):
         img = cv2.imread(str(path), 0)
-        points, ids, _ = AR.detectMarkers(img, DICT, parameters=params)
+        points, ids, _ = detector.markers.detectMarkers(img)
         assert (
             ids is not None and len(ids) == 50 and set(ids.ravel()) == set(range(start, start + 50))
         )
@@ -109,10 +104,12 @@ def verify(pdf, offsets, folder):
                 pts[0], xy + [[0, 0], [128, 0], [128, 128], [0, 128]], atol=2
             )
         board = charuco(start)
-        n, corners, indices = AR.interpolateCornersCharuco(points, ids - start, img, board)
-        assert n == 81 and set(indices.ravel()) == set(range(81))
-        pos = board.chessboardCorners[indices.ravel(), :2]
-        expected = (np.array([10, 497]) + pos * [1000, -1000]) * 4
+        corners, indices, _, _ = AR.CharucoDetector(board).detectBoard(
+            img, markerCorners=points, markerIds=ids
+        )
+        assert indices is not None and sorted(indices.ravel()) == list(range(81))
+        pos = board.getChessboardCorners()[indices.ravel(), :2]
+        expected = (np.array([10, 97]) + pos * 1000) * 4
         np.testing.assert_allclose(corners[:, 0, :], expected, atol=1.6)
         # Verify the exact cropped target with the production detection code.
         cropped = img[87 * 4 : 507 * 4, : 420 * 4]
@@ -121,7 +118,7 @@ def verify(pdf, offsets, folder):
         np.testing.assert_allclose(
             detected, (object_points(local)[:, :2] * 1000 + 10) * 4, atol=1.6
         )
-        print(f"ID {start}-{start + 49}: {len(ids)} codes, {n} chessboard corners OK")
+        print(f"ID {start}-{start + 49}: {len(ids)} codes, {len(indices)} chessboard corners OK")
     assert len(seen) == 250
 
 
@@ -143,11 +140,11 @@ def preview(offsets):
         x = 186 + 332 * j
         pen.rounded_rectangle((x - 160, 88, x + 160, 659), radius=14, fill="white")
         label(x, 124, NAMES[j][0] + "   " + str(start) + "–" + str(start + 49), 29, True)
-        grid = charuco(start).draw((1400, 1400), marginSize=0)
+        grid = charuco(start).generateImage((1400, 1400), marginSize=0)
         thumb = cv2.resize(grid, (280, 280), interpolation=cv2.INTER_AREA)
         img.paste(Image.fromarray(thumb), (x - 140, 165))
         pen.rectangle((x - 144, 161, x - 109, 196), outline="#e45a1d", width=3)
-        img.paste(Image.fromarray(AR.drawMarker(DICT, start, 126)), (x - 63, 474))
+        img.paste(Image.fromarray(AR.generateImageMarker(DICT, start, 126)), (x - 63, 474))
         label(x, 628, f"ID {start}", 25, True, "#aa410f")
     img.save(VIEW)
 

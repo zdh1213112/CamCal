@@ -70,27 +70,37 @@ class Tests(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("EGO_SCRIPTS"), "Optional ego-apriltag extension")
     def test_targets(self):
-        import gi
+        from PySide6.QtGui import QImage, QPainter
+        from PySide6.QtSvg import QSvgRenderer
+        from PySide6.QtWidgets import QApplication
 
-        gi.require_version("Rsvg", "2.0")
-        from gi.repository import Rsvg
-
+        # Qt SVG resolves fonts through QApplication, even for path-only drawings.
+        app = QApplication.instance() or QApplication(["test_targets", "-platform", "offscreen"])
+        self.assertIsNotNone(app)
         detector = create_detector("tag36h11", "cpu")
         grid = yaml.safe_load((BOARDS / "aprilgrid.yaml").read_text())
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         targets(grid, 5, Path(tmp.name))
         for b in range(5):
-            pix = Rsvg.Handle.new_from_file(str(Path(tmp.name) / f"board{b}.svg")).get_pixbuf()
-            im = np.frombuffer(pix.get_pixels(), np.uint8).reshape(
-                pix.get_height(), pix.get_width(), -1
+            svg = QSvgRenderer(str(Path(tmp.name) / f"board{b}.svg"))
+            self.assertTrue(svg.isValid())
+            image = QImage(1560, 1560, QImage.Format.Format_Grayscale8)
+            image.fill(255)
+            with QPainter(image) as painter:
+                svg.render(painter)
+            pixels = np.frombuffer(image.constBits(), np.uint8).reshape(
+                image.height(), image.bytesPerLine()
             )
-            hits = {d["id"]: d["lb-rb-rt-lt"] for d in detector.detect(im[:, :, 0].copy())}
+            hits = {
+                d["id"]: d["lb-rb-rt-lt"]
+                for d in detector.detect(pixels[:, : image.width()].copy())
+            }
             self.assertEqual(len(hits), 36)
             for i, j, p in layout(grid, 5):
                 if b == j:
                     np.testing.assert_allclose(
-                        hits[i], (p[:, :2] + 0.06) * pix.get_width() / 0.52, atol=1.5
+                        hits[i], (p[:, :2] + 0.06) * image.width() / 0.52, atol=1.5
                     )
 
     def check_case(self, n):
